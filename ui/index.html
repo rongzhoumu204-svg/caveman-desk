@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Caveman 用量助手</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><span></span></div>
+        <div class="brand-text">
+          <div class="brand-name">Caveman</div>
+          <div class="brand-sub">Windows 用量助手</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="主导航">
+        <button class="nav-item active" data-action="nav" data-page="overview">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="10" r="2.1" fill="currentColor"/></svg>
+          <span>概览</span>
+        </button>
+        <button class="nav-item" data-action="nav" data-page="reports">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.8 12.6l2.4-2.9 2.1 1.9 2.2-3.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>用量报告</span>
+        </button>
+        <button class="nav-item" data-action="nav" data-page="modules">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6.5h12M4 13.5h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="6.5" r="2" fill="var(--sidebar-bg)" stroke="currentColor" stroke-width="1.5"/><circle cx="13" cy="13.5" r="2" fill="var(--sidebar-bg)" stroke="currentColor" stroke-width="1.5"/></svg>
+          <span>模块设置</span>
+        </button>
+      </nav>
+
+      <div class="side-foot">
+        <div class="side-check">
+          <span class="side-dot" id="side-dot"></span>
+          <span id="side-status">正在检测…</span>
+        </div>
+        <div class="side-time" id="side-time">尚未检测</div>
+        <button class="btn ghost sm full" data-action="refresh" id="btn-refresh-side">重新检测</button>
+      </div>
+    </aside>
+
+    <main class="main" id="main-scroll">
+      <header class="topline">
+        <div class="topline-title">
+          <h1 id="page-title">概览</h1>
+          <p class="subtitle" id="page-subtitle">服务状态、Codex 接入与核心用量一览。</p>
+        </div>
+        <div class="top-actions">
+          <span class="badge" id="version-badge">CLI —</span>
+          <span class="pill" id="status-pill"><i class="dot"></i><span>检测中</span></span>
+        </div>
+      </header>
+
+      <section id="page-overview" class="page"></section>
+
+      <section id="page-reports" class="page hidden">
+        <div class="card report-head">
+          <div class="report-row">
+            <div class="seg" id="report-tabs" role="tablist" aria-label="报告类型"></div>
+            <div class="report-controls" id="report-controls"></div>
+          </div>
+          <div class="report-meta" id="report-meta"></div>
+        </div>
+        <div class="report-stage">
+          <iframe id="report-frame" sandbox="allow-scripts" title="Caveman 官方报告"></iframe>
+          <div class="report-empty hidden" id="report-empty"></div>
+        </div>
+      </section>
+
+      <section id="page-modules" class="page hidden"></section>
+
+      <footer class="main-foot" id="main-foot"></footer>
+    </main>
+  </div>
+
+  <div class="modal-mask hidden" id="modal-mask" role="dialog" aria-modal="true">
+    <div class="modal">
+      <h3 id="modal-title"></h3>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-actions" id="modal-actions"></div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast" role="status"></div>
+  <textarea id="clip-fallback" class="clip-fallback" aria-hidden="true" tabindex="-1"></textarea>
+
+  <script src="app.js"></script>
+</body>
+</html>

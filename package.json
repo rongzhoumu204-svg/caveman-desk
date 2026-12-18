@@ -1,0 +1,14 @@
+{
+  "name": "caveman-desk",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Caveman for Windows - local token usage management assistant (Tauri 2 shell)",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "build:exe": "tauri build --no-bundle"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}
