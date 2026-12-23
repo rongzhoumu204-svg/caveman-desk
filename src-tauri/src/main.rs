@@ -26,8 +26,16 @@ const TRAY_ID: &str = "main-tray";
 
 const MODULE_ALLOWED: [&str; 6] = ["output", "input", "waste-fixes", "routing", "scripts", "browse"];
 
-const ENV_TOXIC: [&str; 14] = [
+const ENV_TOXIC: [&str; 22] = [
     "NODE_EXTRA_CA_CERTS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
     "CAVEMAN_MODE",
     "CAVEMAN_LISTEN",
     "CAVEMAN_PROXY_OWNER",
@@ -416,6 +424,131 @@ fn build_cli(node: &Path, script: &Path, args: &[&str], extra_env: &[(&str, &str
     cmd
 }
 
+// 读取 Windows「系统代理」设置（Internet 选项：ProxyEnable / ProxyServer）。
+// 用于让 Caveman 代理（Go，直连出网）借道系统 VPN/代理访问上游 chatgpt.com；
+// 系统代理未开启时返回 None，调用方不设置任何代理变量。
+// 直接调用 advapi32 接口读注册表（不依赖 reg.exe 等外部命令，避免被终端/安全策略拦截）。
+#[cfg(windows)]
+fn system_proxy_url() -> Option<String> {
+    const SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegOpenKeyExW(hkey: usize, subkey: *const u16, options: u32, sam: u32, result: *mut usize) -> i32;
+        fn RegQueryValueExW(hkey: usize, value_name: *const u16, reserved: *mut u32, ty: *mut u32, data: *mut u8, data_len: *mut u32) -> i32;
+        fn RegCloseKey(hkey: usize) -> i32;
+    }
+    const HKEY_CURRENT_USER: usize = 0x8000_0001;
+    const KEY_READ: u32 = 0x20019;
+    const REG_SZ: u32 = 1;
+    const REG_EXPAND_SZ: u32 = 2;
+    const REG_DWORD: u32 = 4;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+    // 返回 (注册表值类型, 原始字节)
+    fn read_value(name: &str) -> Option<(u32, Vec<u8>)> {
+        let subkey = wide(SUBKEY);
+        let mut hkey: usize = 0;
+        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) } != 0 {
+            return None;
+        }
+        let vname = wide(name);
+        let mut ty: u32 = 0;
+        let mut size: u32 = 0;
+        let mut rc = unsafe {
+            RegQueryValueExW(hkey, vname.as_ptr(), std::ptr::null_mut(), &mut ty, std::ptr::null_mut(), &mut size)
+        };
+        if rc != 0 {
+            unsafe { RegCloseKey(hkey); }
+            return None;
+        }
+        let mut buf = vec![0u8; size.max(1) as usize];
+        rc = unsafe {
+            RegQueryValueExW(hkey, vname.as_ptr(), std::ptr::null_mut(), &mut ty, buf.as_mut_ptr(), &mut size)
+        };
+        unsafe { RegCloseKey(hkey); }
+        if rc != 0 {
+            return None;
+        }
+        buf.truncate(size as usize);
+        Some((ty, buf))
+    }
+
+    let (enable_ty, enable_data) = read_value("ProxyEnable")?;
+    let enabled = enable_ty == REG_DWORD
+        && enable_data.len() >= 4
+        && u32::from_le_bytes([enable_data[0], enable_data[1], enable_data[2], enable_data[3]]) != 0;
+    if !enabled {
+        return None;
+    }
+
+    let (server_ty, server_data) = read_value("ProxyServer")?;
+    if server_ty != REG_SZ && server_ty != REG_EXPAND_SZ {
+        return None;
+    }
+    let mut units: Vec<u16> = Vec::new();
+    let mut i = 0;
+    while i + 1 < server_data.len() {
+        let u = u16::from_le_bytes([server_data[i], server_data[i + 1]]);
+        if u == 0 {
+            break;
+        }
+        units.push(u);
+        i += 2;
+    }
+    let raw = String::from_utf16_lossy(&units);
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    // 支持 "host:port" 或 "http=host:port;https=host:port" 形式
+    let picked = if raw.contains('=') {
+        let mut chosen: Option<String> = None;
+        for part in raw.split(';') {
+            let mut kv = part.splitn(2, '=');
+            let scheme = kv.next().unwrap_or("").trim().to_ascii_lowercase();
+            let addr = kv.next().unwrap_or("").trim();
+            if addr.is_empty() {
+                continue;
+            }
+            if scheme == "https" {
+                chosen = Some(addr.to_string());
+                break;
+            }
+            if scheme == "http" && chosen.is_none() {
+                chosen = Some(addr.to_string());
+            }
+        }
+        chosen?
+    } else {
+        raw.to_string()
+    };
+    if picked.starts_with("http://") || picked.starts_with("https://") {
+        Some(picked)
+    } else {
+        Some(format!("http://{}", picked))
+    }
+}
+
+#[cfg(not(windows))]
+fn system_proxy_url() -> Option<String> {
+    None
+}
+
+// 给子进程注入系统代理环境变量（仅在系统代理开启时生效）；localhost 始终直连，避免健康探测/本地调用被代理。
+fn apply_system_proxy_env(cmd: &mut Command) {
+    if let Some(url) = system_proxy_url() {
+        for k in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
+            cmd.env(k, &url);
+        }
+        for k in ["NO_PROXY", "no_proxy"] {
+            cmd.env(k, "localhost,127.0.0.1,::1");
+        }
+    }
+}
+
 struct CliRun {
     ok: bool,
     code: Option<i32>,
@@ -425,6 +558,11 @@ struct CliRun {
 }
 
 fn run_cli(args: &[&str]) -> CliRun {
+    run_cli_ex(args, false)
+}
+
+// with_system_proxy=true 时把系统代理传给 CLI（用于 setup 等可能顺带拉起代理的命令）
+fn run_cli_ex(args: &[&str], with_system_proxy: bool) -> CliRun {
     let (Some(node), Some(script)) = (find_node(), find_cli_script()) else {
         return CliRun {
             ok: false,
@@ -434,7 +572,11 @@ fn run_cli(args: &[&str]) -> CliRun {
             spawn_error: Some("未找到 Node.js 或 Caveman CLI".to_string()),
         };
     };
-    let result = match build_cli(&node, &script, args, &[])
+    let mut cmd = build_cli(&node, &script, args, &[]);
+    if with_system_proxy {
+        apply_system_proxy_env(&mut cmd);
+    }
+    let result = match cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
@@ -1324,6 +1466,8 @@ fn spawn_supervisor() -> Result<u32, String> {
     let out = fs::File::create(&log_path).map_err(|e| format!("创建启动日志失败：{}", e))?;
     let err = out.try_clone().map_err(|e| format!("创建启动日志失败：{}", e))?;
     let mut cmd = build_cli(&node, &script, &["start"], &[("CAVEMAN_MODE", "compress")]);
+    // 让代理由此继承系统代理（VPN）信息，否则直连 chatgpt.com 会超时（cave_upstream_unreachable）
+    apply_system_proxy_env(&mut cmd);
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::from(out));
     cmd.stderr(Stdio::from(err));
@@ -1417,7 +1561,7 @@ fn do_start(app: &AppHandle) -> Result<Snapshot, String> {
         }
         // 代理已在运行（例如外部启动）但 Codex 尚未接入：只补做官方接入，不新建第二个代理。
         let backup = backup_codex_files().ok();
-        let r = run_cli(&["setup", "--agent-native", "codex"]);
+        let r = run_cli_ex(&["setup", "--agent-native", "codex"], true);
         if !r.ok {
             if let Some(dir) = &backup {
                 restore_codex_files(dir);
@@ -1444,7 +1588,7 @@ fn do_start(app: &AppHandle) -> Result<Snapshot, String> {
 
     if attempted_rewire {
         // 官方“重新接入”入口：会写入 Codex 配置/hooks/MCP，并可能顺带拉起代理
-        let r = run_cli(&["setup", "--agent-native", "codex"]);
+        let r = run_cli_ex(&["setup", "--agent-native", "codex"], true);
         if !r.ok {
             if let Some(dir) = &backup {
                 restore_codex_files(dir);

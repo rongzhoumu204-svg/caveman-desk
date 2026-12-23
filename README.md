@@ -14,13 +14,13 @@
 
 | 内容 | 路径 |
 |---|---|
-| 便携 EXE（双击即可运行，免安装） | `caveman-desk.exe`（约 7.1 MB，7,452,160 字节，2026-12-18 17:13 构建；SHA-256 `FDEC1760ADC8C4B2EDB5543874EF64F420AB28448D9EEF772F7A4777D6317633`） |
+| 便携 EXE（双击即可运行，免安装） | `caveman-desk.exe`（约 7.1 MB，7,457,280 字节，2026-12-23 19:12 构建；SHA-256 `B53DCF9B68E402F882B38C26997E8879F24B4B7BFE17AE5386170403A571F854`） |
 | 源码 | `src-tauri\src\main.rs`（后端约 1900 行）、`ui\`（界面）、`src-tauri\`（配置与图标）、`scripts\gen_icon.py` |
 | 验收记录 | `验收记录.md` |
 | 测试脚本与截图（开发期用，不属于应用） | 仅存于开发工作区 `qa\`，未随仓库发布 |
 
 > 仓库里只推源码，不含 EXE、`node_modules`、`src-tauri\target` 等编译产物；EXE 可由下方第 8 节命令重新构建。NSIS 安装包当前未随交付提供（旧安装包已删除），需要时用 `npx tauri build` 生成。
-> 构建产物路径：`src-tauri\target\release\caveman-desk.exe`。
+> 构建产物路径：`src-tauri\target\release\caveman-desk.exe`；本机副本 `D:\工作软件\Caveman Desk\caveman-desk.exe`，带日期备份包 `D:\工作软件\Caveman Desk 备份_2026-12-23.zip`。
 
 ## 2. 直接运行
 
@@ -85,7 +85,7 @@
 1. 前置检查：未安装 / 已在运行 / 端口被非 Caveman 程序占用，分别直接给出提示（端口冲突**不会**动占用方进程）。
 2. 备份 `%USERPROFILE%\.codex\config.toml` 与 `hooks.json`（若存在）到 `%LOCALAPPDATA%\CavemanDesk\backups\codex-<yyyyMMdd-HHmmss-fff>\`。
 3. 如果 Codex 当前**未接入**（`doctor codex` 显示未 wired）：执行 `caveman setup --agent-native codex` 把接入配置写回去（该命令在部分版本上会顺带把 compress 模式的代理拉起来）。
-4. 健康探测 `GET http://127.0.0.1:8787/health/live`（最长等 5 秒；若代理还没起，则用 `CAVEMAN_MODE=compress` 以独立无窗口进程启动 CLI 的 `start`，并把输出写到 `%LOCALAPPDATA%\CavemanDesk\logs\start.log`，再等最长 15 秒）。
+4. 健康探测 `GET http://127.0.0.1:8787/health/live`（最长等 5 秒；若代理还没起，则用 `CAVEMAN_MODE=compress` 以独立无窗口进程启动 CLI 的 `start`，并把输出写到 `%LOCALAPPDATA%\CavemanDesk\logs\start.log`，再等最长 15 秒）。**启动子进程前会读取 Windows 系统代理设置**（`HKCU\...\Internet Settings` 的 `ProxyEnable` / `ProxyServer`，直接调用 `advapi32` 读取注册表，不执行外部命令）；若系统代理已开启，就把该地址作为 `HTTPS_PROXY` / `HTTP_PROXY` 传给子进程（`NO_PROXY=localhost,127.0.0.1,::1` 保证本机回环直连），让原来直连出网的 Caveman 代理借道系统 VPN。系统代理未开启时不设置任何代理变量。
 5. 健康通过后刷新状态并更新托盘；失败则执行 `caveman stop` 清理、尝试**回滚** Codex 配置并报告错误（附启动日志尾部）。
 
 > 若本机已有一个 Caveman 代理在 8787 上运行，本应用识别后直接复用，不会启动第二个实例（A04）。
@@ -137,6 +137,16 @@ npx tauri build --no-bundle     # 产出便携 EXE：src-tauri\target\release\ca
 
 诊断：若某次 CLI 调用异常（如偶发的无输出快速退出），会写入 `%LOCALAPPDATA%\CavemanDesk\logs\cli-debug.log`（参数、退出码、stderr），便于排查。
 
+### 上游连通与系统代理（2026-12-23 修复）
+
+问题：在需要靠系统代理（如本机 VPN 客户端 `127.0.0.1:7897`）才能访问 `chatgpt.com` 的机器上，Caveman 代理（Go 程序）默认直连出网，导致所有经过它的请求 5–20 秒后以 `cave_upstream_unreachable` 失败（0 成功、0 token），界面长期显示 0 用量。
+
+修复：启动/接入 Codex 时（`spawn_supervisor` 与 `setup --agent-native codex`），自动读取 Windows 系统代理设置并以 `HTTPS_PROXY`/`HTTP_PROXY`（外加 `NO_PROXY=localhost,127.0.0.1,::1`）注入子进程环境；代理进程（`caveman-proxy.exe` 与 Node CLI 均继承环境）据此经系统 VPN 出网。同时在清理环境变量的黑名单里加入 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY`（含小写），避免父进程残留的代理变量污染。
+
+- 不修改系统代理、不写注册表、不改 VPN 设置；系统代理未开启时退回原来的直连行为。
+- 实测（2026-12-23）：修复前 `/models` 请求 12–20 秒超时 `cave_upstream_unreachable`；修复后 0.4–0.6 秒拿到上游响应，Codex CLI 发一条真实 `/responses` 请求返回 200 并记入 Token（input 109,281 / output 5，`measured`），界面「用量概览」与「流量证据」随之更新。
+- 注意：在服务启动之前就已打开的 Codex 桌面版可能已经自动退回直连，改完/启动服务后需**重启一次 Codex 桌面版**。
+
 ## 9. 卸载与清理
 
 - 便携版没有安装过程，直接删除 `caveman-desk.exe` 即可。
@@ -146,7 +156,7 @@ npx tauri build --no-bundle     # 产出便携 EXE：src-tauri\target\release\ca
 ## 10. 已知限制与未验证项
 
 - **真人实机验收范围**：A01–A14 中除 A07 的关键部分外均已通过（详见 `验收记录.md`）。
-- **真实成功流量未能端到端证明**：测试环境中 `chatgpt.com` 上游不可达，Codex CLI 发起的请求确实进入了代理记录（`agent=codex`），但全部以失败/0 token 记账。因此「一次成功的压缩请求后节省量 > 0」这条证据未能在本机取得，需要你在可用网络环境下用 Codex 发一次真实请求，再到「概览 → 流量证据」确认。
+- **真实成功流量已通过 CLI 端到端验证（2026-12-23）**：在本机系统代理（VPN）开启的情况下，Codex CLI 0.143.0 通过 `provider: caveman` 发出的 `/responses` 请求成功（HTTP 200、`input_tokens=109,281`、`output_tokens=5`、`measurement_status=measured`），并出现在应用「用量概览」与「流量证据」中。但这条请求的 `compression_tokens_before/after` 为 0（未产生压缩节省），「节省 Token > 0」仍需在更长的对话/工具输出场景确认；桌面式 Codex 客户端重启后是否经 8787 走通也待实际确认。
 - **桌面式 Codex 客户端**未在测试机上安装，仅实测了 Codex CLI 0.143.0 的接入；桌面客户端复用同一份 `~/.codex/config.toml`，但未单独验证。
 - 测试机 Codex CLI 0.143.0 低于 Caveman 测试版本 0.171.0，界面以提示形式如实显示，不阻断使用。
 - 系统缩放仅在当前环境 DPI 下验证过布局，建议你在 125% / 150% 缩放下实际打开确认一次（窗口默认 1120×760、最小 980×660）。
